@@ -2,7 +2,9 @@
 //   step 1: puts the timing part of each hit word back to its chip/channel part
 //   step 2: moves hits written after the next strobe header back to their strobe
 // The rules are in InttStrobeRepair.h. The state of each half-ladder is followed event by event.
-// The first events of a job (SetWarmup) are used only to find the states and are dropped.
+// Learning pass (SetLearnOnly(true)): the events only find the first state of each half-ladder and
+// are not written. SetLearnOnly(false) keeps these states. The macro then reads the same events
+// again from the start, so no event is lost.
 #ifndef INTTREPAIR_INTTREPAIRRECO_H
 #define INTTREPAIR_INTTREPAIRRECO_H
 
@@ -28,20 +30,23 @@ class InttRepairReco : public SubsysReco
 
   void SetDoStep1(const bool b) { m_do_step1 = b; }
   void SetDoStep2(const bool b) { m_do_step2 = b; }
-  void SetWarmup(const int n) { m_warmup = n; }
+  void SetLearnOnly(const bool b);
+  int NLearned() const { return m_nlearned; }  // events seen in the learning pass
 
  private:
   bool m_do_step1{true};
   bool m_do_step2{true};
-  int m_warmup{300};
-  long m_nevent{0};
+  bool m_learn{false};
+  int m_nlearned{0};
+  long m_nevent{0};  // repaired events
 
   std::array<inttrepair::StateTracker, NHL> m_tracker;
   std::array<inttrepair::HotFinder, NHL> m_hot;
   std::array<inttrepair::RepeatFinder, NHL> m_repeat;
   std::array<int, NHL> m_state{};  // state at the last event, 9 = not known yet
+  std::array<int, NHL> m_first{};  // first state found in the learning pass, 9 = not found
 
-  // counters after the warm-up, for the summary at the end
+  // counters of the repaired events, for the summary at the end
   long m_nhit{0};
   long m_nunknown{0};  // hits of half-ladders whose state is not known yet
   long m_nretimed{0};  // step 1: FPHX_BCO or strobe changed

@@ -15,6 +15,7 @@
 #include <fun4all/Fun4AllDstOutputManager.h>
 #include <fun4all/Fun4AllRunNodeInputManager.h>
 #include <fun4all/Fun4AllServer.h>
+#include <fun4all/Fun4AllSyncManager.h>
 #include <fun4all/Fun4AllUtils.h>
 
 #include <phool/recoConsts.h>
@@ -74,7 +75,6 @@ void Fun4All_InttRepair(const std::string &filelist = "intt.list",
   auto *repair = new InttRepairReco();
   repair->SetDoStep1(step1);
   repair->SetDoStep2(step2);
-  repair->SetWarmup(300);  // the first 300 events only find the state of each half-ladder and are dropped
   se->registerSubsystem(repair);
 
   for (int server = 0; server < 8; server++)
@@ -86,6 +86,13 @@ void Fun4All_InttRepair(const std::string &filelist = "intt.list",
   auto *out = new Fun4AllDstOutputManager("DSTout", outfile);
   se->registerOutputManager(out);
 
+  // learning pass: the first 50 events only find the state of each half-ladder, nothing is written.
+  // Then all inputs go back to the first event and the job runs from there with the repair.
+  const int nlearn = 50;
+  repair->SetLearnOnly(true);
+  se->run(nlearn);
+  se->getSyncManager()->PushBackInputMgrsEvents(repair->NLearned());
+  repair->SetLearnOnly(false);
   se->run(nevents);
   se->End();
   delete se;

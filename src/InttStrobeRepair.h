@@ -136,6 +136,16 @@ namespace inttrepair
     bool known() const { return m_known; }
     int state() const { return m_state; }
 
+    // start in a state found before (in the learning pass)
+    void set_state(int s)
+    {
+      m_known = true;
+      m_state = s;
+      m_votes.fill(0);
+      m_nvotes = 0;
+      clear_sums();
+    }
+
    private:
     static constexpr int MIN_PAIRS = 30;
     static constexpr int THRESHOLD = 8;

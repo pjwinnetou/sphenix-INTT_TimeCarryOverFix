@@ -93,12 +93,29 @@ InttRepairReco::InttRepairReco(const std::string &name)
   : SubsysReco(name)
 {
   m_state.fill(9);
+  m_first.fill(9);
+}
+
+void InttRepairReco::SetLearnOnly(const bool b)
+{
+  if (m_learn && !b)
+  {
+    // end of the learning pass: keep only the first state of each half-ladder.
+    // The events are read again from the start, and the state is followed again from there.
+    for (int hl = 0; hl < NHL; hl++)
+    {
+      m_tracker[hl] = StateTracker();
+      if (m_first[hl] != 9)
+      {
+        m_tracker[hl].set_state(m_first[hl]);
+      }
+    }
+  }
+  m_learn = b;
 }
 
 int InttRepairReco::process_event(PHCompositeNode *topNode)
 {
-  m_nevent++;
-
   // copy all hits of the event
   std::array<InttRawHitContainer *, NSERVER> cont{};
   std::array<std::vector<HitData>, NSERVER> hits;
@@ -156,7 +173,26 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
     }
   }
 
-  // follow the state of each half-ladder (also during the warm-up)
+  if (m_learn)
+  {
+    m_nlearned++;
+    for (int hl = 0; hl < NHL; hl++)
+    {
+      for (const Pair &p : find_pairs(streams[hl].w))
+      {
+        m_tracker[hl].add(p);
+        if (m_first[hl] == 9 && m_tracker[hl].known())
+        {
+          m_first[hl] = m_tracker[hl].state();
+        }
+      }
+    }
+    // nothing after this module runs, and the event is not written
+    return Fun4AllReturnCodes::ABORTEVENT;
+  }
+  m_nevent++;
+
+  // follow the state of each half-ladder
   for (int hl = 0; hl < NHL; hl++)
   {
     Stream &t = streams[hl];
@@ -186,10 +222,6 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
     }
   }
 
-  if (m_nevent <= m_warmup)
-  {
-    return Fun4AllReturnCodes::ABORTEVENT;
-  }
   if (!m_do_step1 && !m_do_step2)
   {
     return Fun4AllReturnCodes::EVENT_OK;
@@ -361,12 +393,18 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
 
 int InttRepairReco::End(PHCompositeNode * /*topNode*/)
 {
+  int nfirst = 0;
+  for (const int st : m_first)
+  {
+    nfirst += (st != 9);
+  }
   int nstate[4] = {};
   for (const int st : m_state)
   {
     nstate[st == 9 ? 3 : st + 1]++;
   }
-  std::cout << "InttRepairReco: events " << m_nevent << " (first " << m_warmup << " dropped), step 1 " << m_do_step1 << ", step 2 " << m_do_step2 << std::endl;
+  std::cout << "InttRepairReco: learning pass " << m_nlearned << " events, state found for " << nfirst << " of " << NHL << " half-ladders" << std::endl;
+  std::cout << "InttRepairReco: repaired events " << m_nevent << ", step 1 " << m_do_step1 << ", step 2 " << m_do_step2 << std::endl;
   std::cout << "InttRepairReco: half-ladders in state -1: " << nstate[0] << ", 0: " << nstate[1] << ", +1: " << nstate[2] << ", not known: " << nstate[3] << std::endl;
   std::cout << "InttRepairReco: hits " << m_nhit << ", of half-ladders with no state " << m_nunknown << std::endl;
   std::cout << "InttRepairReco: step 1 changed FPHX_BCO or strobe of " << m_nretimed << ", dropped " << m_nedge << " at the event edge and "

@@ -38,7 +38,10 @@ root -l -b -q 'macro/Fun4All_InttRepair.C("intt.list", "DST_INTT_REPAIRED.root",
 
 ## Notes
 
-- The first 300 events of a job are used to find the state of each half-ladder. They are dropped.
+- The first 50 events of a job are read twice. The first time they only find the state of each
+  half-ladder, and nothing is written. Then the inputs go back to the first event
+  (Fun4AllSyncManager::PushBackInputMgrsEvents) and the job runs from there with the repair.
+  No event is dropped. A job needs at least 50 events.
 - Step 2 uses fixed FPHX_BCO values. They are made for runs where the hits of the triggered
   collision have strobe BCO + FPHX_BCO - GL1 BCO = 24 (p+p and O+O 2025).
 - Tested on O+O 2025 streaming DSTs.
