@@ -1,0 +1,377 @@
+#include "InttRepairReco.h"
+
+#include <ffarawobjects/InttRawHit.h>
+#include <ffarawobjects/InttRawHitContainer.h>
+
+#include <fun4all/Fun4AllReturnCodes.h>
+
+#include <phool/getClass.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <iostream>
+#include <map>
+#include <vector>
+
+using namespace inttrepair;
+
+namespace
+{
+  const int NSERVER = 8;
+  const int NFEE = 14;
+
+  // copy of one InttRawHit
+  struct HitData
+  {
+    uint64_t bco{0};
+    int32_t packetid{0};
+    uint32_t word{0};
+    uint16_t fee{0};
+    uint16_t channel_id{0};
+    uint16_t chip_id{0};
+    uint16_t adc{0};
+    uint16_t fphx{0};
+    uint16_t full_fphx{0};
+    uint16_t full_roc{0};
+    uint16_t amplitude{0};
+    uint32_t event_counter{0};
+    bool keep{true};
+  };
+
+  uint32_t pack(const HitData &h)
+  {
+    return ((uint32_t) (h.adc & 0x7U) << 29U) | ((uint32_t) (h.chip_id & 0x3fU) << 23U) | ((uint32_t) (h.channel_id & 0x7fU) << 16U) |
+           ((uint32_t) (h.amplitude & 0x3fU) << 9U) | ((uint32_t) (h.full_roc & 0x1U) << 8U) | ((uint32_t) (h.full_fphx & 0x1U) << 7U) |
+           (uint32_t) (h.fphx & 0x7fU);
+  }
+
+  void set_timing(HitData &h, const uint32_t w)
+  {
+    h.adc = (w >> 29U) & 0x7U;
+    h.amplitude = (w >> 9U) & 0x3fU;
+    h.full_roc = (w >> 8U) & 0x1U;
+    h.full_fphx = (w >> 7U) & 0x1U;
+    h.fphx = w & 0x7fU;
+  }
+
+  // words of one half-ladder in one event: strobes in rising order, data order inside a strobe
+  struct Stream
+  {
+    std::vector<unsigned int> idx;  // index in the hits of the server
+    std::vector<uint32_t> w;
+    std::vector<uint64_t> bco;
+    std::vector<char> lost;  // repeated old chip/channel part
+    std::vector<Hit> after1;  // after step 1
+    int state{9};
+  };
+
+  // the hits of one half-ladder in one strobe, after step 1
+  struct Strobe
+  {
+    uint64_t bco{0};
+    std::vector<unsigned int> hit;  // index in the hits of the server
+    std::vector<uint32_t> w;
+    std::vector<char> hot;
+  };
+
+  // FPHX_BCO values that have a word in this strobe (busy channels not counted)
+  std::array<bool, 128> fphx_seen(const Strobe &b)
+  {
+    std::array<bool, 128> seen{};
+    for (size_t k = 0; k < b.w.size(); k++)
+    {
+      if (!b.hot[k])
+      {
+        seen[fphx(b.w[k])] = true;
+      }
+    }
+    return seen;
+  }
+}  // namespace
+
+InttRepairReco::InttRepairReco(const std::string &name)
+  : SubsysReco(name)
+{
+  m_state.fill(9);
+}
+
+int InttRepairReco::process_event(PHCompositeNode *topNode)
+{
+  m_nevent++;
+
+  // copy all hits of the event
+  std::array<InttRawHitContainer *, NSERVER> cont{};
+  std::array<std::vector<HitData>, NSERVER> hits;
+  for (int s = 0; s < NSERVER; s++)
+  {
+    cont[s] = findNode::getClass<InttRawHitContainer>(topNode, "INTTRAWHIT_" + std::to_string(s));
+    if (!cont[s])
+    {
+      continue;
+    }
+    const unsigned int n = cont[s]->get_nhits();
+    hits[s].resize(n);
+    for (unsigned int i = 0; i < n; i++)
+    {
+      InttRawHit *h = cont[s]->get_hit(i);
+      HitData &d = hits[s][i];
+      d.bco = h->get_bco();
+      d.packetid = h->get_packetid();
+      d.word = h->get_word();
+      d.fee = h->get_fee();
+      d.channel_id = h->get_channel_id();
+      d.chip_id = h->get_chip_id();
+      d.adc = h->get_adc();
+      d.fphx = h->get_FPHX_BCO();
+      d.full_fphx = h->get_full_FPHX();
+      d.full_roc = h->get_full_ROC();
+      d.amplitude = h->get_amplitude();
+      d.event_counter = h->get_event_counter();
+    }
+  }
+
+  // word stream of each half-ladder
+  std::array<Stream, NHL> streams;
+  for (int s = 0; s < NSERVER; s++)
+  {
+    std::array<std::vector<unsigned int>, NFEE> byfee;
+    for (unsigned int i = 0; i < hits[s].size(); i++)
+    {
+      if (hits[s][i].fee < NFEE)
+      {
+        byfee[hits[s][i].fee].push_back(i);
+      }
+    }
+    for (int fee = 0; fee < NFEE; fee++)
+    {
+      auto &v = byfee[fee];
+      std::stable_sort(v.begin(), v.end(), [&](unsigned int a, unsigned int b) { return hits[s][a].bco < hits[s][b].bco; });
+      Stream &t = streams[s * NFEE + fee];
+      t.idx = v;
+      for (const unsigned int i : v)
+      {
+        t.w.push_back(pack(hits[s][i]));
+        t.bco.push_back(hits[s][i].bco);
+      }
+    }
+  }
+
+  // follow the state of each half-ladder (also during the warm-up)
+  for (int hl = 0; hl < NHL; hl++)
+  {
+    Stream &t = streams[hl];
+    for (const uint32_t x : t.w)
+    {
+      m_hot[hl].add(x);
+    }
+    for (const Pair &p : find_pairs(t.w))
+    {
+      m_tracker[hl].add(p);
+    }
+    t.state = m_tracker[hl].known() ? m_tracker[hl].state() : 9;
+    m_state[hl] = t.state;
+
+    // first word after every strobe change: is its chip/channel part a repeated old value
+    t.lost.assign(t.w.size(), 0);
+    for (size_t j = 1; j < t.w.size(); j++)
+    {
+      if (t.bco[j] != t.bco[j - 1])
+      {
+        m_repeat[hl].add(t.w[j]);
+        if (t.state == -1 && m_repeat[hl].repeated())
+        {
+          t.lost[j] = 1;
+        }
+      }
+    }
+  }
+
+  if (m_nevent <= m_warmup)
+  {
+    return Fun4AllReturnCodes::ABORTEVENT;
+  }
+  if (!m_do_step1 && !m_do_step2)
+  {
+    return Fun4AllReturnCodes::EVENT_OK;
+  }
+
+  // step 1
+  for (int hl = 0; hl < NHL; hl++)
+  {
+    Stream &t = streams[hl];
+    const int s = hl / NFEE;
+    m_nhit += t.w.size();
+    if (t.state == 9)
+    {
+      m_nunknown += t.w.size();
+    }
+    if (!m_do_step1 || t.state == 9)
+    {
+      t.after1.resize(t.w.size());
+      for (size_t j = 0; j < t.w.size(); j++)
+      {
+        t.after1[j].w = t.w[j];
+        t.after1[j].strobe = j;
+      }
+      continue;
+    }
+    t.after1 = step1(t.w, t.state, t.lost);
+    for (size_t j = 0; j < t.after1.size(); j++)
+    {
+      HitData &d = hits[s][t.idx[j]];
+      const Hit &h = t.after1[j];
+      if (h.flag != HIT_OK)
+      {
+        d.keep = false;
+        (h.flag == HIT_LOST ? m_nlost : m_nedge)++;
+        continue;
+      }
+      const uint64_t bco = t.bco[h.strobe];
+      if (h.w != t.w[j] || bco != d.bco)
+      {
+        m_nretimed += (fphx(h.w) != fphx(t.w[j]) || bco != d.bco);
+        set_timing(d, h.w);
+        d.bco = bco;
+      }
+    }
+  }
+
+  // step 2
+  if (m_do_step2)
+  {
+    // hits of each half-ladder grouped by strobe, in data order
+    std::array<std::vector<Strobe>, NHL> strobes;
+    // number of half-ladders with a word of each FPHX_BCO, per strobe BCO
+    std::map<uint64_t, std::array<unsigned short, 128>> nhl_fphx;
+    for (int hl = 0; hl < NHL; hl++)
+    {
+      Stream &t = streams[hl];
+      const int s = hl / NFEE;
+      std::vector<unsigned int> order;
+      for (size_t j = 0; j < t.after1.size(); j++)
+      {
+        if (hits[s][t.idx[j]].keep)
+        {
+          order.push_back(t.idx[j]);
+        }
+      }
+      // after step 1 a hit can belong to the strobe before
+      std::stable_sort(order.begin(), order.end(), [&](unsigned int a, unsigned int b) { return hits[s][a].bco < hits[s][b].bco; });
+      for (const unsigned int i : order)
+      {
+        const HitData &d = hits[s][i];
+        if (strobes[hl].empty() || strobes[hl].back().bco != d.bco)
+        {
+          strobes[hl].emplace_back();
+          strobes[hl].back().bco = d.bco;
+        }
+        const uint32_t x = pack(d);
+        strobes[hl].back().hit.push_back(i);
+        strobes[hl].back().w.push_back(x);
+        strobes[hl].back().hot.push_back(m_hot[hl].hot(x));
+      }
+      for (const Strobe &b : strobes[hl])
+      {
+        const std::array<bool, 128> seen = fphx_seen(b);
+        auto &count = nhl_fphx[b.bco];
+        for (int g = 0; g < 128; g++)
+        {
+          count[g] += seen[g];
+        }
+      }
+    }
+
+    const std::vector<uint32_t> none;
+    for (int hl = 0; hl < NHL; hl++)
+    {
+      const int s = hl / NFEE;
+      std::vector<uint32_t> prev_stay;  // words that stay in the strobe before
+      uint64_t prev_bco = 0;
+      bool have_prev = false;
+      for (const Strobe &b : strobes[hl])
+      {
+        const bool adjacent = have_prev && prev_bco + 120 == b.bco;
+        Context ctx;
+        const auto itp = nhl_fphx.find(b.bco - 120);
+        const auto itc = nhl_fphx.find(b.bco);
+        if (itp != nhl_fphx.end() && itc != nhl_fphx.end())
+        {
+          const std::array<bool, 128> seen = fphx_seen(b);
+          for (int g = 0; g < 128; g++)
+          {
+            ctx.prev[g] = itp->second[g];
+            ctx.cur[g] = itc->second[g] - (seen[g] ? 1 : 0);
+          }
+          ctx.valid = true;
+        }
+        const std::vector<Moved> mv = step2(adjacent ? prev_stay : none, b.w, ctx, b.hot);
+        std::vector<uint32_t> stay;
+        for (size_t k = 0; k < b.w.size(); k++)
+        {
+          if (mv[k].kind == STAYS)
+          {
+            stay.push_back(b.w[k]);
+            continue;
+          }
+          HitData &d = hits[s][b.hit[k]];
+          d.bco = b.bco - 120;
+          d.fphx = fphx(mv[k].w);
+          m_nmoved++;
+          m_nrestored += (mv[k].kind == MOVED_RESTORED);
+          m_nrule[mv[k].rule]++;
+        }
+        prev_stay = stay;
+        prev_bco = b.bco;
+        have_prev = true;
+      }
+    }
+  }
+
+  // write the hits back
+  for (int s = 0; s < NSERVER; s++)
+  {
+    if (!cont[s])
+    {
+      continue;
+    }
+    cont[s]->Reset();
+    for (const HitData &d : hits[s])
+    {
+      if (!d.keep)
+      {
+        continue;
+      }
+      InttRawHit *h = cont[s]->AddHit();
+      h->set_bco(d.bco);
+      h->set_packetid(d.packetid);
+      h->set_word(d.word);
+      h->set_fee(d.fee);
+      h->set_channel_id(d.channel_id);
+      h->set_chip_id(d.chip_id);
+      h->set_adc(d.adc);
+      h->set_FPHX_BCO(d.fphx);
+      h->set_full_FPHX(d.full_fphx);
+      h->set_full_ROC(d.full_roc);
+      h->set_amplitude(d.amplitude);
+      h->set_event_counter(d.event_counter);
+    }
+  }
+  return Fun4AllReturnCodes::EVENT_OK;
+}
+
+int InttRepairReco::End(PHCompositeNode * /*topNode*/)
+{
+  int nstate[4] = {};
+  for (const int st : m_state)
+  {
+    nstate[st == 9 ? 3 : st + 1]++;
+  }
+  std::cout << "InttRepairReco: events " << m_nevent << " (first " << m_warmup << " dropped), step 1 " << m_do_step1 << ", step 2 " << m_do_step2 << std::endl;
+  std::cout << "InttRepairReco: half-ladders in state -1: " << nstate[0] << ", 0: " << nstate[1] << ", +1: " << nstate[2] << ", not known: " << nstate[3] << std::endl;
+  std::cout << "InttRepairReco: hits " << m_nhit << ", of half-ladders with no state " << m_nunknown << std::endl;
+  std::cout << "InttRepairReco: step 1 changed FPHX_BCO or strobe of " << m_nretimed << ", dropped " << m_nedge << " at the event edge and "
+            << m_nlost << " with a repeated chip/channel part" << std::endl;
+  std::cout << "InttRepairReco: step 2 moved " << m_nmoved << " (FPHX_BCO restored " << m_nrestored << "), by rule 1-4: "
+            << m_nrule[1] << " " << m_nrule[2] << " " << m_nrule[3] << " " << m_nrule[4] << std::endl;
+  return Fun4AllReturnCodes::EVENT_OK;
+}
