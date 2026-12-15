@@ -74,6 +74,26 @@ namespace
     std::vector<char> hot;
   };
 
+  // step 3: give the hit words (before step 1) of each strobe not given before
+  void count_words(RepeatedFphx &r, uint64_t &last, const Stream &t)
+  {
+    size_t j = 0;
+    while (j < t.w.size())
+    {
+      size_t k = j;
+      while (k < t.w.size() && t.bco[k] == t.bco[j])
+      {
+        k++;
+      }
+      if (t.bco[j] > last)
+      {
+        r.add_strobe(std::vector<uint32_t>(t.w.begin() + j, t.w.begin() + k));
+        last = t.bco[j];
+      }
+      j = k;
+    }
+  }
+
   // FPHX_BCO values that have a word in this strobe (busy channels not counted)
   std::array<bool, 128> fphx_seen(const Strobe &b)
   {
@@ -186,6 +206,8 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
           m_first[hl] = m_tracker[hl].state();
         }
       }
+      // step 3: the repeated FPHX_BCO is known at the first repaired event
+      count_words(m_rfphx[hl], m_word_bco[hl], streams[hl]);
     }
     // nothing after this module runs, and the event is not written
     return Fun4AllReturnCodes::ABORTEVENT;
@@ -206,6 +228,10 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
     }
     t.state = m_tracker[hl].known() ? m_tracker[hl].state() : 9;
     m_state[hl] = t.state;
+    if (m_do_step3)
+    {
+      count_words(m_rfphx[hl], m_word_bco[hl], t);
+    }
 
     // first word after every strobe change: is its chip/channel part a repeated old value
     t.lost.assign(t.w.size(), 0);
@@ -222,7 +248,7 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
     }
   }
 
-  if (!m_do_step1 && !m_do_step2)
+  if (!m_do_step1 && !m_do_step2 && !m_do_step3)
   {
     return Fun4AllReturnCodes::EVENT_OK;
   }
@@ -359,6 +385,71 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
     }
   }
 
+  // step 3
+  if (m_do_step3)
+  {
+    for (int hl = 0; hl < NHL; hl++)
+    {
+      RepeatedFphx &r = m_rfphx[hl];
+      const int v = r.value();
+      if (v < 0)
+      {
+        continue;
+      }
+      const int s = hl / NFEE;
+      // hits of the half-ladder in data order
+      std::vector<unsigned int> order = streams[hl].idx;
+      std::sort(order.begin(), order.end());
+      // pairs of each strobe not counted before, without the hits at the repeated FPHX_BCO
+      std::map<uint64_t, std::vector<uint32_t>> bystrobe;
+      for (const unsigned int i : order)
+      {
+        const HitData &d = hits[s][i];
+        if (d.keep && d.fphx != v)
+        {
+          bystrobe[d.bco].push_back(pack(d));
+        }
+      }
+      for (const auto &[bco, w] : bystrobe)
+      {
+        if (bco <= m_pair_bco[hl])
+        {
+          continue;
+        }
+        m_pair_bco[hl] = bco;
+        for (size_t j = 0; j + 1 < w.size(); j++)
+        {
+          if (neighbours(w[j], w[j + 1]))
+          {
+            r.add_pair(fphx(w[j]) == fphx(w[j + 1]));
+          }
+        }
+      }
+      const bool all = r.remove_all();
+      m_ev_rep[hl]++;
+      m_ev_value[hl][v]++;
+      m_ev_all[hl] += all;
+      for (const unsigned int i : order)
+      {
+        HitData &d = hits[s][i];
+        if (!d.keep)
+        {
+          continue;
+        }
+        if (all)
+        {
+          d.keep = false;
+          m_nrm_all++;
+        }
+        else if (d.fphx == v)
+        {
+          d.keep = false;
+          m_nrm_value++;
+        }
+      }
+    }
+  }
+
   // write the hits back
   for (int s = 0; s < NSERVER; s++)
   {
@@ -411,5 +502,24 @@ int InttRepairReco::End(PHCompositeNode * /*topNode*/)
             << m_nlost << " with a repeated chip/channel part" << std::endl;
   std::cout << "InttRepairReco: step 2 moved " << m_nmoved << " (FPHX_BCO restored " << m_nrestored << "), by rule 1-4: "
             << m_nrule[1] << " " << m_nrule[2] << " " << m_nrule[3] << " " << m_nrule[4] << std::endl;
+  std::cout << "InttRepairReco: step 3 " << m_do_step3 << ", removed " << m_nrm_value << " hits at a repeated FPHX_BCO and " << m_nrm_all
+            << " hits with all hits of their half-ladder" << std::endl;
+  for (int hl = 0; hl < NHL; hl++)
+  {
+    if (m_ev_rep[hl] == 0)
+    {
+      continue;
+    }
+    std::cout << "InttRepairReco: step 3, server " << hl / NFEE << " FEE " << hl % NFEE << ": repeated FPHX_BCO in " << m_ev_rep[hl] << " of "
+              << m_nevent << " events (FPHX_BCO:events";
+    for (int g = 0; g < 128; g++)
+    {
+      if (m_ev_value[hl][g] > 0)
+      {
+        std::cout << " " << g << ":" << m_ev_value[hl][g];
+      }
+    }
+    std::cout << "), all hits removed in " << m_ev_all[hl] << " events" << std::endl;
+  }
   return Fun4AllReturnCodes::EVENT_OK;
 }

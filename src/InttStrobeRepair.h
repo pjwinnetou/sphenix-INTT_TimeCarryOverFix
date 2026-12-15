@@ -10,11 +10,17 @@
 //
 // Step 2: a chip sends about 2 words per crossing. Words it has not sent by the end of the strobe
 // are written after the next strobe header. They are moved back to the strobe before.
+//
+// Step 3: on a few half-ladders one FPHX_BCO value is in many hit words, in most strobes (repeated
+// FPHX_BCO), and it comes and goes in time. The hit words at that FPHX_BCO are removed. If less than
+// 0.98 of the pairs of the other hit words have the same FPHX_BCO, all hit words of the half-ladder
+// are removed.
 #ifndef INTTREPAIR_INTTSTROBEREPAIR_H
 #define INTTREPAIR_INTTSTROBEREPAIR_H
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
@@ -442,6 +448,77 @@ namespace inttrepair
    private:
     std::array<unsigned int, 8192> m_count{};
     unsigned long m_total{0};
+  };
+
+  // ---------------------------------------------------------------- step 3
+
+  // Repeated FPHX_BCO of one half-ladder: an FPHX_BCO value with a hit word in more than 30% of the
+  // strobes. All hits of one collision are in one strobe, so a large collision counts only once.
+  // Run 82420: repeated FPHX_BCO in 59-100% of the strobes; any FPHX_BCO of the other half-ladders in at
+  // most 22% (a noisy one), most of them 2-3%. Counted on the hit words before step 1, over about the
+  // last 1000 strobes (weights fall by e for every 1000 strobes), from 50 strobes on.
+  // While there is a repeated FPHX_BCO, the pairs of the hit words without it are counted, over about
+  // the last 1000 pairs. If less than 0.98 of them have the same FPHX_BCO, all hit words of the
+  // half-ladder are removed. This is also done until 100 pairs are counted.
+  class RepeatedFphx
+  {
+   public:
+    // hit words before step 1 of one strobe; give each strobe once, in time order
+    void add_strobe(const std::vector<uint32_t> &words)
+    {
+      if (words.empty())
+      {
+        return;
+      }
+      std::array<bool, 128> seen{};
+      for (const uint32_t w : words)
+      {
+        seen[fphx(w)] = true;
+      }
+      for (int g = 0; g < 128; g++)
+      {
+        m_count[g] = m_count[g] * STROBE_DECAY + (seen[g] ? 1 : 0);
+      }
+      m_nstrobe = m_nstrobe * STROBE_DECAY + 1;
+      const int top = std::max_element(m_count.begin(), m_count.end()) - m_count.begin();
+      const int value = (m_nstrobe >= MIN_STROBES && m_count[top] > SHARE * m_nstrobe) ? top : -1;
+      if (value != m_value)
+      {
+        // a new repeated FPHX_BCO: its pairs are counted from here on
+        m_npairs = 0;
+        m_nsame = 0;
+      }
+      m_value = value;
+    }
+
+    // one pair of hit words after steps 1 and 2, without the hit words at the repeated FPHX_BCO
+    void add_pair(bool same)
+    {
+      m_npairs = m_npairs * PAIR_DECAY + 1;
+      m_nsame = m_nsame * PAIR_DECAY + (same ? 1 : 0);
+    }
+
+    // repeated FPHX_BCO, -1 if there is none
+    int value() const { return m_value; }
+    // remove all hit words of the half-ladder
+    bool remove_all() const { return m_value >= 0 && (m_npairs < MIN_PAIRS || m_nsame < PAIR_MIN * m_npairs); }
+    // largest share of the strobes with a hit word at one FPHX_BCO
+    double share() const { return m_nstrobe > 0 ? *std::max_element(m_count.begin(), m_count.end()) / m_nstrobe : 0; }
+    double pairs_same() const { return m_npairs > 0 ? m_nsame / m_npairs : 0; }
+
+   private:
+    static constexpr double STROBE_DECAY = 1 - 1. / 1000;
+    static constexpr double MIN_STROBES = 50;
+    static constexpr double SHARE = 0.3;
+    static constexpr double PAIR_DECAY = 1 - 1. / 1000;
+    static constexpr double MIN_PAIRS = 100;
+    static constexpr double PAIR_MIN = 0.98;
+
+    std::array<double, 128> m_count{};
+    double m_nstrobe{0};
+    int m_value{-1};
+    double m_npairs{0};
+    double m_nsame{0};
   };
 }  // namespace inttrepair
 

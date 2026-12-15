@@ -35,7 +35,8 @@ void Fun4All_InttRepair(const std::string &filelist = "intt.list",
                         const std::string &outfile = "DST_INTT_REPAIRED.root",
                         const int nevents = 0,
                         const bool step1 = true,
-                        const bool step2 = true)
+                        const bool step2 = true,
+                        const bool step3 = true)
 {
   gSystem->Load("libg4dst.so");
   auto *se = Fun4AllServer::instance();
@@ -75,6 +76,7 @@ void Fun4All_InttRepair(const std::string &filelist = "intt.list",
   auto *repair = new InttRepairReco();
   repair->SetDoStep1(step1);
   repair->SetDoStep2(step2);
+  repair->SetDoStep3(step3);
   se->registerSubsystem(repair);
 
   for (int server = 0; server < 8; server++)
