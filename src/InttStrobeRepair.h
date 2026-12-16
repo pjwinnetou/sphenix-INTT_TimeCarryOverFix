@@ -1,9 +1,7 @@
 // Repair of the raw INTT hit words of one half-ladder (one FELIX channel).
 //
-// Hit word: two 16-bit halves. The first INTT decoder (online_distribution, 2022) read them as two
-// 16-bit words per hit.
-// Chip/channel part, upper half (MASK_C): bits 31-29 ADC, 28-23 chip, 22-16 channel.
-// Timing part, lower half (MASK_T): bits 14-9 amplitude, 8 full_ROC, 7 full_FPHX, 6-0 FPHX_BCO.
+// Hit word: bits 31-29 ADC, 28-23 chip, 22-16 channel, 14-9 amplitude, 8 full_ROC, 7 full_FPHX, 6-0 FPHX_BCO.
+// Chip/channel part: MASK_C. Timing part (ADC, amplitude, flags, FPHX_BCO): MASK_T.
 //
 // Step 1: on some half-ladders the timing part of a hit is one word later (state +1) or one word
 // earlier (state -1) than its chip/channel part. The state is found from the data: two hits on
@@ -29,9 +27,8 @@
 
 namespace inttrepair
 {
-  constexpr uint32_t MASK_T = 0x0000FFFFU;
-  constexpr uint32_t MASK_C = 0xFFFF0000U;
-  constexpr uint32_t CHIP_CHANNEL = 0x1FFF0000U;
+  constexpr uint32_t MASK_T = 0xE000FFFFU;
+  constexpr uint32_t MASK_C = 0x1FFF0000U;
 
   inline int fphx(uint32_t w) { return w & 0x7fU; }
   inline int chan(uint32_t w) { return (w >> 16U) & 0x7fU; }
@@ -191,7 +188,7 @@ namespace inttrepair
    public:
     void add(uint32_t first_word)
     {
-      const uint32_t c = first_word & CHIP_CHANNEL;
+      const uint32_t c = first_word & MASK_C;
       const bool rep = m_have && c == m_last;
       m_rate = 0.95 * m_rate + (rep ? 0.05 : 0.);
       m_last = c;
