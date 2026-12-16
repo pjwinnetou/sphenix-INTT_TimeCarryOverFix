@@ -5,9 +5,12 @@ It runs before the INTT hit unpacking.
 
 Three problems are seen in the raw hit words:
 
-1. On some half-ladders the timing part of a hit word (ADC, amplitude, FPHX_BCO) is one word
-   later or one word earlier than its chip/channel part. Step 1 finds this from the data and puts
-   the timing part back. This is the same change as coresoftware PR 4597, without a file of bad periods.
+1. On some half-ladders the timing part of a hit word (lower 16 bits: FPHX_BCO, flags, amplitude)
+   is one word later or one word earlier than its chip/channel part (upper 16 bits: ADC, chip,
+   channel). Step 1 finds this from the data and puts the timing part back. This is the same change
+   as coresoftware PR 4597, without a file of bad periods. PR 4597 moves the ADC with the timing
+   part. Here the ADC stays with chip and channel, as in the two 16-bit words per hit of the first
+   INTT decoder (online_distribution, 2022).
 2. Words that a chip has not sent before the end of a strobe are written after the next strobe
    header, so they are decoded 120 crossings late. Step 2 moves them back to their strobe.
 3. On a few half-ladders one FPHX_BCO value has a hit word in most strobes (repeated FPHX_BCO),
