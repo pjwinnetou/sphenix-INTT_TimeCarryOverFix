@@ -254,17 +254,28 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
       count_words(m_rfphx[hl], m_word_bco[hl], t);
     }
 
-    // first word after every strobe change: is its chip/channel part a repeated old value
+    // first word after every strobe change: is its chip/channel part a repeated old value.
+    // On a half-ladder with this problem, a first word is dropped only if its chip/channel part is one
+    // of the last 3 first words or the next first word in the event. Run 79516, L6 phi=12 s/n=1, 300
+    // events: the first words dropped this way are next to the word before them in 0.7% of cases, the
+    // first words kept in 37.5%, words inside a strobe in 49%.
     t.lost.assign(t.w.size(), 0);
+    std::vector<size_t> first;
     for (size_t j = 1; j < t.w.size(); j++)
     {
       if (t.bco[j] != t.bco[j - 1])
       {
-        m_repeat[hl].add(t.w[j]);
-        if (t.state == -1 && m_repeat[hl].repeated())
-        {
-          t.lost[j] = 1;
-        }
+        first.push_back(j);
+      }
+    }
+    for (size_t f = 0; f < first.size(); f++)
+    {
+      const size_t j = first[f];
+      const bool old = m_repeat[hl].recent(t.w[j]) || (f + 1 < first.size() && ((t.w[first[f + 1]] ^ t.w[j]) & MASK_C) == 0);
+      m_repeat[hl].add(t.w[j]);
+      if (t.state == -1 && m_repeat[hl].repeated() && old)
+      {
+        t.lost[j] = 1;
       }
     }
   }
@@ -329,7 +340,7 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
         t.w.push_back(pack(d));
         t.bco.push_back(d.bco);
         // it is the first word of its strobe
-        t.lost.push_back((t.state == -1 && m_repeat[hl].repeated()) ? 1 : 0);
+        t.lost.push_back((t.state == -1 && m_repeat[hl].repeated() && m_repeat[hl].recent(d.word)) ? 1 : 0);
         extended = true;
       }
     }

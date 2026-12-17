@@ -183,22 +183,38 @@ namespace inttrepair
   // On a few half-ladders in state -1 the first word after a strobe change has an old chip/channel
   // part that repeats from strobe to strobe (the chip/channel part of the last hit is lost).
   // Give it the first word after every strobe change.
+  // repeated(): the half-ladder has this problem (the first word repeats in more than 30% of strobes).
+  // recent(): the chip/channel part of a first word is one of the last 3 first words. Call it before add().
   class RepeatFinder
   {
    public:
     void add(uint32_t first_word)
     {
       const uint32_t c = first_word & MASK_C;
-      const bool rep = m_have && c == m_last;
+      const bool rep = m_n > 0 && c == m_recent[0];
       m_rate = 0.95 * m_rate + (rep ? 0.05 : 0.);
-      m_last = c;
-      m_have = true;
+      m_recent[2] = m_recent[1];
+      m_recent[1] = m_recent[0];
+      m_recent[0] = c;
+      m_n = std::min(m_n + 1, 3);
     }
     bool repeated() const { return m_rate > 0.3; }
+    bool recent(uint32_t first_word) const
+    {
+      const uint32_t c = first_word & MASK_C;
+      for (int i = 0; i < m_n; i++)
+      {
+        if (m_recent[i] == c)
+        {
+          return true;
+        }
+      }
+      return false;
+    }
 
    private:
-    uint32_t m_last{0};
-    bool m_have{false};
+    std::array<uint32_t, 3> m_recent{};
+    int m_n{0};
     double m_rate{0};
   };
 
