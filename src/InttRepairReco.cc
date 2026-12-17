@@ -216,7 +216,9 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
     m_nlearned++;
     for (int hl = 0; hl < NHL; hl++)
     {
-      for (const Pair &p : find_pairs(streams[hl].w))
+      // step 3: the repeated FPHX_BCO is known at the first repaired event. Step 1 leaves its words out of the pairs.
+      count_words(m_rfphx[hl], m_word_bco[hl], streams[hl]);
+      for (const Pair &p : find_pairs(streams[hl].w, m_rfphx[hl].value()))
       {
         m_tracker[hl].add(p);
         if (m_first[hl] == 9 && m_tracker[hl].known())
@@ -224,8 +226,6 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
           m_first[hl] = m_tracker[hl].state();
         }
       }
-      // step 3: the repeated FPHX_BCO is known at the first repaired event
-      count_words(m_rfphx[hl], m_word_bco[hl], streams[hl]);
     }
     // nothing after this module runs, and the event is not written
     return Fun4AllReturnCodes::ABORTEVENT;
@@ -240,16 +240,14 @@ int InttRepairReco::process_event(PHCompositeNode *topNode)
     {
       m_hot[hl].add(x);
     }
-    for (const Pair &p : find_pairs(t.w))
+    // the repeated FPHX_BCO (step 3) is followed also when step 3 is off: step 1 leaves its words out of the pairs
+    count_words(m_rfphx[hl], m_word_bco[hl], t);
+    for (const Pair &p : find_pairs(t.w, m_rfphx[hl].value()))
     {
       m_tracker[hl].add(p);
     }
     t.state = m_tracker[hl].known() ? m_tracker[hl].state() : 9;
     m_state[hl] = t.state;
-    if (m_do_step3)
-    {
-      count_words(m_rfphx[hl], m_word_bco[hl], t);
-    }
 
     // first word after every strobe change: is its chip/channel part a repeated old value.
     // On a half-ladder with this problem, a first word is dropped only if its chip/channel part is one

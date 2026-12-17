@@ -45,13 +45,21 @@ namespace inttrepair
     std::array<char, 3> agree{};
   };
 
-  inline std::vector<Pair> find_pairs(const std::vector<uint32_t> &words)
+  // skip: a repeated FPHX_BCO of the half-ladder (step 3), -1 if there is none. A pair is left out if one
+  // of the four words it compares (i-1 to i+2) has this FPHX_BCO: these words agree or disagree in every
+  // state and hide the state. Run 79516, L3 phi=8 s/n=0 and L5 phi=7 s/n=0 (26% and 54% of the words at
+  // FPHX_BCO 0): best state +1 at 0.79 and 0.71 with all pairs, 0.97 and 0.99 without these pairs.
+  inline std::vector<Pair> find_pairs(const std::vector<uint32_t> &words, int skip = -1)
   {
     std::vector<Pair> pairs;
     const long n = words.size();
     for (long i = 1; i + 2 < n; i++)
     {
       if (!neighbours(words[i], words[i + 1]))
+      {
+        continue;
+      }
+      if (skip >= 0 && (fphx(words[i - 1]) == skip || fphx(words[i]) == skip || fphx(words[i + 1]) == skip || fphx(words[i + 2]) == skip))
       {
         continue;
       }

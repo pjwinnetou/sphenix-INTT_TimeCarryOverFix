@@ -34,7 +34,7 @@ R__LOAD_LIBRARY(libffamodules.so)
 R__LOAD_LIBRARY(libintt.so)
 R__LOAD_LIBRARY(libInttRepairQueue.so)
 
-void Fun4All_Queue(const std::string &infile, const std::string &outfile = "count.root", const int nevents = 0, const bool queue = true)
+void Fun4All_Queue(const std::string &infile, const std::string &outfile = "count.root", const int nevents = 0, const bool queue = true, const bool step3 = true)
 {
   // events in the file
   TFile *fin = TFile::Open(infile.c_str());
@@ -64,6 +64,7 @@ void Fun4All_Queue(const std::string &infile, const std::string &outfile = "coun
   auto *next = new InttNextEvent();
   se->registerSubsystem(next);
   auto *repair = new InttRepairReco();
+  repair->SetDoStep3(step3);
   if (queue)
   {
     repair->SetNext(next);
