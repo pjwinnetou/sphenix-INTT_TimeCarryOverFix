@@ -57,3 +57,32 @@ root -l -b -q 'macro/Fun4All_InttRepair.C("intt.list", "DST_INTT_REPAIRED.root",
   words of one strobe on neighbouring channels of one chip) have the same FPHX_BCO, over about the last
   1000 pairs, all hit words of the half-ladder are removed. This is also done until 100 pairs are counted.
 - Tested on O+O 2025 streaming DSTs and DST_COMBINED.
+
+## Queue test on DST_COMBINED (`queue/`)
+
+In DST_COMBINED each event has only the strobes inside its trigger window. On a half-ladder in
+state -1 or +1, step 1 makes each hit from two consecutive words. The last hit of the half-ladder in
+the event needs the next word, which comes after the window, so step 1 drops it. The queue takes this
+next word from the next event, if the next event starts right after this one.
+
+- `queue/src`: the module with the queue (`InttRepairReco::SetNext`), `InttNextEvent` (first read of
+  the file: keeps, per event, the first word of each strobe of each half-ladder) and `InttClusCount`
+  (hits, clusters and cluster phi size per half-ladder, TB = any and TB = 0). Library
+  `libInttRepairQueue`. `InttStrobeRepair.h` is the same as in `src/`.
+- `queue/macro/Fun4All_Queue.C`: repair without or with the queue, official INTT hit unpacking and
+  clustering, `InttClusCount`. With the queue the file is read twice.
+- `queue/macro/run_one.sh`, `queue.job`, `jobs.list`: condor, one DST_COMBINED file of run 79516 per
+  job (every 50th file), without (0) and with (1) the queue.
+- `queue/macro/draw_queue.C`: one half-ladder in the layout of the InttWordShift comparison pages.
+- `queue/macro/draw_queue_proof.C`: hits with the queue / without the queue per file, and hits per
+  event of the shifted files / files with no shifted event.
+- The paths in these macros point to `/sphenix/user/jpark4/Analysis/InttRepair/pp79516_queue`.
+
+Result for run 79516, L3 phi=0 s/n=0, 757 files, 72 of them shifted in all events (72000 events):
+
+- The queue finds the next word in 20943 events (29%). In 45188 events (63%) the next event starts
+  after a gap, so the word is in no event. In 4950 events (7%) the next event has no later word of
+  the half-ladder.
+- In files with no shifted event the queue adds no hit. In the shifted files it adds 2.8% hits.
+- Hits per event of the shifted files / files with no shifted event: 0.915 without the queue,
+  0.940 with the queue.

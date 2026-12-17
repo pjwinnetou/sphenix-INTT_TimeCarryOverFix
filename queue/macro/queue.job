@@ -1,0 +1,9 @@
+Universe       = vanilla
+Executable     = /sphenix/user/jpark4/Analysis/InttRepair/pp79516_queue/macro/run_one.sh
+Arguments      = $(seg) $(q)
+Output         = /sphenix/user/jpark4/Analysis/InttRepair/pp79516_queue/out/condor/job_$(seg)_q$(q).out
+Error          = /sphenix/user/jpark4/Analysis/InttRepair/pp79516_queue/out/condor/job_$(seg)_q$(q).err
+Log            = /tmp/jpark4_pp79516_queue.log
+request_memory = 2GB
+getenv         = False
+Queue seg, q from /sphenix/user/jpark4/Analysis/InttRepair/pp79516_queue/macro/jobs.list
